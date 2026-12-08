@@ -14,60 +14,59 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using SPT.Reflection.Patching;
 
-namespace SevenBoldPencil.BrighterInteriors
-{
-    [BepInPlugin("7Bpencil.BrighterInteriors", "7Bpencil.BrighterInteriors", "1.1.1")]
-    public class Plugin : BaseUnityPlugin
-	{
-		public static ConfigEntry<float> ShadowOpacity;
+namespace SevenBoldPencil.BrighterInteriors;
 
-        private void Awake()
-		{
-			ShadowOpacity = Config.Bind<float>("Main", "Shadow Opacity", 0.7f, new ConfigDescription("0 is disabled, 1 is original", new AcceptableValueRange<float>(0f, 1f)));
-			new Patch_AmbientLight_DrawStencilShadow().Enable();
-        }
+[BepInPlugin("7Bpencil.BrighterInteriors", "7Bpencil.BrighterInteriors", "1.1.1")]
+public class Plugin : BaseUnityPlugin
+{
+    public static ConfigEntry<float> ShadowOpacity;
+
+    private void Awake()
+    {
+        ShadowOpacity = Config.Bind<float>("Main", "Shadow Opacity", 0.7f, new ConfigDescription("0 is disabled, 1 is original", new AcceptableValueRange<float>(0f, 1f)));
+        new Patch_AmbientLight_DrawStencilShadow().Enable();
+    }
+}
+
+public class Patch_AmbientLight_DrawStencilShadow : ModulePatch
+{
+    public const string StencilShadowsUnitMarkerName = "StencilShadows_unit"; // same as AmbientLight._stencilShadowsMarkerName + "_unit"
+    public static readonly int _StencilAmbientColor = Shader.PropertyToID("_StencilAmbientColor");
+    public static readonly int _StencilFogAttenuation = Shader.PropertyToID("_StencilFogAttenuation");
+
+    protected override MethodBase GetTargetMethod()
+    {
+        Type[] parameters = [typeof(CommandBuffer), typeof(StencilShadow), typeof(Vector3), typeof(bool)];
+        return AccessTools.Method(typeof(AmbientLight), nameof(AmbientLight.DrawStencilShadow), parameters);
     }
 
-    public class Patch_AmbientLight_DrawStencilShadow : ModulePatch
+    [PatchPrefix]
+    public static bool Prefix(
+        ref bool __result,
+        Material ____clearStencilMaterial, Material ____writeStencilMaterial, Mesh ____quadMesh,
+        CommandBuffer cmdBuf, StencilShadow ss, Vector3 camPos, bool disableColorPass = false)
     {
-		public const string StencilShadowsUnitMarkerName = "StencilShadows_unit"; // same as AmbientLight._stencilShadowsMarkerName + "_unit"
-        public static readonly int _StencilAmbientColor = Shader.PropertyToID("_StencilAmbientColor");
-        public static readonly int _StencilFogAttenuation = Shader.PropertyToID("_StencilFogAttenuation");
-
-        protected override MethodBase GetTargetMethod()
+        if (!ss.Culling.PassCulling((ss.Bounds.center - camPos).sqrMagnitude, out var num))
         {
-			Type[] parameters = [typeof(CommandBuffer), typeof(StencilShadow), typeof(Vector3), typeof(bool)];
-            return AccessTools.Method(typeof(AmbientLight), nameof(AmbientLight.DrawStencilShadow), parameters);
+            __result = false;
+            return false;
         }
 
-        [PatchPrefix]
-        public static bool Prefix(
-			ref bool __result,
-			Material ____clearStencilMaterial, Material ____writeStencilMaterial, Mesh ____quadMesh,
-			CommandBuffer cmdBuf, StencilShadow ss, Vector3 camPos, bool disableColorPass = false)
+        cmdBuf.BeginSample(StencilShadowsUnitMarkerName);
+        cmdBuf.DrawMesh(____quadMesh, Matrix4x4.identity, ____clearStencilMaterial);
+        cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 0);
+        cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 1);
+        if (!disableColorPass)
         {
-			if (!ss.Culling.PassCulling((ss.Bounds.center - camPos).sqrMagnitude, out var num))
-			{
-				__result = false;
-				return false;
-			}
-
-			cmdBuf.BeginSample(StencilShadowsUnitMarkerName);
-			cmdBuf.DrawMesh(____quadMesh, Matrix4x4.identity, ____clearStencilMaterial);
-			cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 0);
-			cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 1);
-			if (!disableColorPass)
-			{
-				cmdBuf.SetGlobalColor(_StencilAmbientColor, ss.Ambient * num * Plugin.ShadowOpacity.Value);
-				cmdBuf.SetGlobalFloat(_StencilFogAttenuation, ss.FogAttenuation);
-				cmdBuf.DrawMesh(____quadMesh, Matrix4x4.identity, ____writeStencilMaterial, 0, 2);
-			}
-			cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 3);
-			cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 4);
-			cmdBuf.EndSample(StencilShadowsUnitMarkerName);
-
-			__result = true;
-			return false;
+            cmdBuf.SetGlobalColor(_StencilAmbientColor, ss.Ambient * num * Plugin.ShadowOpacity.Value);
+            cmdBuf.SetGlobalFloat(_StencilFogAttenuation, ss.FogAttenuation);
+            cmdBuf.DrawMesh(____quadMesh, Matrix4x4.identity, ____writeStencilMaterial, 0, 2);
         }
+        cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 3);
+        cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 4);
+        cmdBuf.EndSample(StencilShadowsUnitMarkerName);
+
+        __result = true;
+        return false;
     }
 }
