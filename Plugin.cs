@@ -28,44 +28,6 @@ namespace SevenBoldPencil.BrighterInteriors
         }
     }
 
-    public struct TypedFieldInfo<I, F>
-    {
-        public FieldInfo Field;
-
-        public TypedFieldInfo(string fieldName)
-        {
-            Field = AccessTools.Field(typeof(I), fieldName);
-        }
-
-        public void Set(I instance, F fieldValue)
-        {
-            Field.SetValue(instance, fieldValue);
-        }
-
-        public F Get(I instance)
-        {
-            return (F)Field.GetValue(instance);
-        }
-    }
-
-    public struct Proxy_AmbientLight
-    {
-        private static TypedFieldInfo<AmbientLight, Material> __clearStencilMaterial = new("_clearStencilMaterial");
-        private static TypedFieldInfo<AmbientLight, Material> __writeStencilMaterial = new("_writeStencilMaterial");
-	    private static TypedFieldInfo<AmbientLight, Mesh> __quadMesh = new("_quadMesh");
-
-        public Material _clearStencilMaterial { get { return __clearStencilMaterial.Get(__instance); } set { __clearStencilMaterial.Set(__instance, value); } }
-        public Material _writeStencilMaterial { get { return __writeStencilMaterial.Get(__instance); } set { __writeStencilMaterial.Set(__instance, value); } }
-        public Mesh _quadMesh { get { return __quadMesh.Get(__instance); } set { __quadMesh.Set(__instance, value); } }
-
-		private AmbientLight __instance;
-
-		public Proxy_AmbientLight(AmbientLight instance)
-		{
-			__instance = instance;
-		}
-    }
-
     public class Patch_AmbientLight_DrawStencilShadow : ModulePatch
     {
 		public const string StencilShadowsUnitMarkerName = "StencilShadows_unit"; // same as AmbientLight._stencilShadowsMarkerName + "_unit"
@@ -79,7 +41,10 @@ namespace SevenBoldPencil.BrighterInteriors
         }
 
         [PatchPrefix]
-        public static bool Prefix(AmbientLight __instance, ref bool __result, CommandBuffer cmdBuf, StencilShadow ss, Vector3 camPos, bool disableColorPass = false)
+        public static bool Prefix(
+			ref bool __result,
+			Material ____clearStencilMaterial, Material ____writeStencilMaterial, Mesh ____quadMesh,
+			CommandBuffer cmdBuf, StencilShadow ss, Vector3 camPos, bool disableColorPass = false)
         {
 			if (!ss.Culling.PassCulling((ss.Bounds.center - camPos).sqrMagnitude, out var num))
 			{
@@ -87,23 +52,18 @@ namespace SevenBoldPencil.BrighterInteriors
 				return false;
 			}
 
-			var __instance__ = new Proxy_AmbientLight(__instance);
-			var _clearStencilMaterial = __instance__._clearStencilMaterial;
-			var _writeStencilMaterial = __instance__._writeStencilMaterial;
-			var _quadMesh = __instance__._quadMesh;
-
 			cmdBuf.BeginSample(StencilShadowsUnitMarkerName);
-			cmdBuf.DrawMesh(_quadMesh, Matrix4x4.identity, _clearStencilMaterial);
-			cmdBuf.DrawRenderer(ss.Renderer, _writeStencilMaterial, 0, 0);
-			cmdBuf.DrawRenderer(ss.Renderer, _writeStencilMaterial, 0, 1);
+			cmdBuf.DrawMesh(____quadMesh, Matrix4x4.identity, ____clearStencilMaterial);
+			cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 0);
+			cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 1);
 			if (!disableColorPass)
 			{
 				cmdBuf.SetGlobalColor(_StencilAmbientColor, ss.Ambient * num * Plugin.ShadowOpacity.Value);
 				cmdBuf.SetGlobalFloat(_StencilFogAttenuation, ss.FogAttenuation);
-				cmdBuf.DrawMesh(_quadMesh, Matrix4x4.identity, _writeStencilMaterial, 0, 2);
+				cmdBuf.DrawMesh(____quadMesh, Matrix4x4.identity, ____writeStencilMaterial, 0, 2);
 			}
-			cmdBuf.DrawRenderer(ss.Renderer, _writeStencilMaterial, 0, 3);
-			cmdBuf.DrawRenderer(ss.Renderer, _writeStencilMaterial, 0, 4);
+			cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 3);
+			cmdBuf.DrawRenderer(ss.Renderer, ____writeStencilMaterial, 0, 4);
 			cmdBuf.EndSample(StencilShadowsUnitMarkerName);
 
 			__result = true;
